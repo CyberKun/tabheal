@@ -177,6 +177,41 @@ def test_ingest_ods_merged_headers_and_repeated_rows(tmp_path: Path) -> None:
     assert replay(path, spec).clean_rows == result.clean_rows
 
 
+def _write_ods_cell(path: Path, paragraphs: str) -> None:
+    with ZipFile(path, "w") as archive:
+        archive.writestr(
+            "content.xml",
+            f"""<office:document-content
+                xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+                xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+              <office:body><office:spreadsheet>
+                <table:table table:name="Labels"><table:table-row><table:table-cell>
+                  {paragraphs}
+                </table:table-cell></table:table-row></table:table>
+              </office:spreadsheet></office:body>
+            </office:document-content>""",
+        )
+
+
+def test_ingest_ods_preserves_inline_whitespace(tmp_path: Path) -> None:
+    path = tmp_path / "labels.ods"
+    _write_ods_cell(
+        path,
+        '<text:p>North <text:s/>Region<text:line-break/>Sales</text:p>'
+        '<text:p>A<text:span>B<text:s text:c="3"/>C<text:tab/></text:span>D</text:p>',
+    )
+    assert ingest_file(path).rows == [RawRow(1, ["North  Region\nSales\nAB   C\tD"])]
+
+
+@pytest.mark.parametrize("count", [0, -1, 1_048_576])
+def test_ingest_ods_bounds_space_expansion_per_cell(tmp_path: Path, count: int) -> None:
+    path = tmp_path / "spaces.ods"
+    _write_ods_cell(path, f'<text:p>X<text:s/></text:p><text:p><text:s text:c="{count}"/></text:p>')
+    with pytest.raises(ValueError, match="Invalid ODS space count"):
+        ingest_file(path)
+
+
 def test_invalid_ods_reports_the_source(tmp_path: Path) -> None:
     path = tmp_path / "damaged.ods"
     path.write_bytes(b"not a workbook")

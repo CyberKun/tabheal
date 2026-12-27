@@ -267,7 +267,24 @@ def _ods_value(cell: ET.Element) -> str:
         value = cell.get(_ODS_OFFICE + attr)
         if value is not None:
             return value
-    return "\n".join("".join(p.itertext()) for p in cell.findall(_ODS_TEXT + "p"))
+
+    # ODF stores significant whitespace as empty elements, even inside styled spans.
+    # Fill them before itertext() so nested text and tails stay in document order.
+    paragraphs = cell.findall(_ODS_TEXT + "p")
+    spaces_left = 1_048_576  # Bound expansion of compact text:c runs per cell.
+    for paragraph in paragraphs:
+        for node in paragraph.iter():
+            if node.tag == _ODS_TEXT + "s":
+                count = int(node.get(_ODS_TEXT + "c", "1"))
+                if not 1 <= count <= spaces_left:
+                    raise ValueError(f"Invalid ODS space count: {count}")
+                spaces_left -= count
+                node.text = " " * count
+            elif node.tag == _ODS_TEXT + "tab":
+                node.text = "\t"
+            elif node.tag == _ODS_TEXT + "line-break":
+                node.text = "\n"
+    return "\n".join("".join(p.itertext()) for p in paragraphs)
 
 
 def _ods_count(node: ET.Element, attr: str, limit: int) -> int:
